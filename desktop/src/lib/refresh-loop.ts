@@ -31,6 +31,7 @@ import { KeyStore, type StorageArea } from "@shared/storage/key-store";
 import { QwenPlanStore } from "@shared/storage/qwen-plan-store";
 import { readQwenSite } from "@shared/storage/qwen-site-store";
 import { SnapshotStore, type CycleSnapshot, type ProviderSnapshotEntry } from "@shared/storage/snapshot-store";
+import { WalletBudgetStore } from "@shared/storage/wallet-budget-store";
 import { readZaiPlatform } from "@shared/storage/zai-platform-store";
 
 /**
@@ -132,7 +133,7 @@ export async function runDesktopRefreshTick(deps: DesktopTickDeps): Promise<Desk
   // pattern; the snapshot store is shared with the cycle write so the seed reads
   // the PREVIOUS cycle before this tick overwrites it.
   const snapshots = new SnapshotStore(prefs);
-  const walletStep = new DeepSeekWalletStep({ baseline: new DeepSeekBaselineStore(prefs), snapshots });
+  const walletStep = new DeepSeekWalletStep({ baseline: new DeepSeekBaselineStore(prefs), snapshots, budget: new WalletBudgetStore(prefs) });
   await engine.refreshAll(query, {
     onUsage: (usage) => {
       results[usage.providerId] = { status: "ok", usage };

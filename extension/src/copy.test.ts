@@ -57,7 +57,7 @@ describe('milestone copy (AD-24)', () => {
 
   it('the README documents the 0.3.0 restyle: design system, local fonts, last-known card', () => {
     const readme = read('../../README.md');
-    expect(readme).toContain('v0.5.1'); // status line tracks the manifest version
+    expect(readme).toContain('v0.5.2'); // status line tracks the manifest version
     expect(readme).toMatch(/neo-brutalist/i); // the imported design system is named
     expect(readme).toMatch(/local (OFL )?woff2 fonts|fonts are local/i); // no remote fonts
     expect(readme).toContain('LAST KNOWN'); // the frozen-telemetry cherry-pick
