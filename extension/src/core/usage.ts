@@ -84,15 +84,19 @@ export interface TokenPlanQuota {
 }
 
 /**
- * DeepSeek pay-as-you-go wallet (hito-13 WU-A; live capture 2026-10-25,
- * evidence docs/spike/endpoints.md §DeepSeek balance). Every figure is
- * DERIVED — DeepSeek exposes no usage-history endpoint, only decimal-string
- * balances: `total = topped_up + granted` (the gift credits are part of the
- * denominator), `consumed = total - total_balance`, and
- * `percentage = consumed / total * 100` — UNCAPPED passthrough, rounded only
- * at render time. `percentage` is OMITTED when `total === 0` (honest
- * absence: an empty wallet carries no meaningful share). Known caveat:
- * expired grants silently count as consumed.
+ * DeepSeek pay-as-you-go wallet (hito-13 WU-A; reworked option B). DeepSeek
+ * exposes no usage-history endpoint and reports only REMAINING decimal-string
+ * balances where `total_balance = granted + topped_up`, so NO single response
+ * carries a denominator — the old `topped_up + granted - total_balance`
+ * derivation was identically 0% (the bar never moved). The wallet is therefore
+ * built against a LOCALLY PERSISTED PEAK balance (refresh/deepseek-baseline.ts,
+ * storage/deepseek-baseline-store.ts): `total` is the highest remaining balance
+ * ever seen in this currency, `consumed = total - remaining`, and
+ * `percentage = consumed / total * 100` — UNCAPPED passthrough, rounded only at
+ * render time. `percentage` is OMITTED when `total === 0` (honest absence: an
+ * empty wallet carries no meaningful share). Caveats: the peak is device-local
+ * (not synced), a top-up raises it and resets consumption to 0%, and the first
+ * reading seeds from the previous snapshot balance when one exists.
  */
 export interface WalletUsage {
   /** ISO currency code from the parsed balance_infos entry (CNY or USD). */

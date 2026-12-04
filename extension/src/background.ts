@@ -44,11 +44,13 @@ import { FetchTransport } from './network/fetch-transport';
 import type { Transport } from './network/transport';
 import { ChromeBrowserApi, type BrowserApi, type WorkerBrowserApi } from './platform/browser-api';
 import { createDefaultRegistry } from './providers';
+import { DeepSeekWalletStep } from './refresh/deepseek-baseline';
 import { classifyRefreshError } from './refresh/error-taxonomy';
 import { RefreshEngine } from './refresh/engine';
 import { QwenPlanStep } from './refresh/qwen-plan';
 import { QwenQuotaStep } from './refresh/qwen-quota';
 import { readBadgeProvider } from './storage/badge-provider-store';
+import { DeepSeekBaselineStore } from './storage/deepseek-baseline-store';
 import { KeyStore } from './storage/key-store';
 import { QwenPlanStore } from './storage/qwen-plan-store';
 import { readQwenSite } from './storage/qwen-site-store';
@@ -240,6 +242,23 @@ export async function refreshTick(
       results[providerId] = { status: 'error', errorClass: classifyRefreshError(error) };
     },
   });
+  // DeepSeek wallet baseline (option B): the pure provider now emits a raw
+  // balance only (DeepSeek reports no denominator — see providers/deepseek.ts).
+  // This tick-level step derives the wallet percentage against a locally
+  // persisted PEAK balance (seeded once from the previous snapshot when no
+  // baseline exists yet) and persists that peak for the next tick. It runs
+  // OUTSIDE the engine — the exact QwenPlanStep/QwenQuotaStep pattern — and
+  // BEFORE the badge resolution, so a chosen deepseek entry badges its real
+  // burn percentage the same tick. Independent of the qwen merges below.
+  const snapshots = new SnapshotStore(browser.storage.local);
+  const deepseekEntry = results.deepseek;
+  if (deepseekEntry !== undefined && deepseekEntry.status === 'ok') {
+    const walletStep = new DeepSeekWalletStep({
+      baseline: new DeepSeekBaselineStore(browser.storage.local),
+      snapshots,
+    });
+    results.deepseek = { status: 'ok', usage: await walletStep.apply(deepseekEntry.usage) };
+  }
   // Qwen plan probe (usage-badge §Qwen Plan Probe Cadence): tick-level step
   // after refreshAll, before the snapshot write. A plan-only user (no AK/SK)
   // gets a value-less ok entry; an ok balance entry gains the plan field; an
@@ -287,7 +306,7 @@ export async function refreshTick(
   browser.action.setBadgeText({ text: badge.text });
   browser.action.setBadgeBackgroundColor({ color: badgeBackgroundColor(badge.percentage) });
   browser.action.setBadgeTextColor({ color: badgeTextColor(badge.percentage) });
-  await new SnapshotStore(browser.storage.local).write({ results });
+  await snapshots.write({ results });
 }
 
 /**

@@ -26,6 +26,7 @@ import { QWEN_TOKEN_MINT_HOST, QWEN_TOKEN_PLAN_GATEWAY_HOST } from './providers/
 import type { AlarmCreateInfo, BrowserApi, WorkerBrowserApi } from './platform/browser-api';
 import { RefreshEngine } from './refresh/engine';
 import { writeBadgeProvider } from './storage/badge-provider-store';
+import { DEEPSEEK_BASELINE_STORAGE_KEY } from './storage/deepseek-baseline-store';
 import { KeyStore } from './storage/key-store';
 import { QWEN_PLAN_STATUS_STORAGE_KEY } from './storage/qwen-plan-store';
 import { writeQwenSite } from './storage/qwen-site-store';
@@ -1336,8 +1337,8 @@ describe('background — Cycle Snapshot (popup-ui spec §Current Cycle Data on O
     const stored = h.local.snapshot()[SNAPSHOT_STORAGE_KEY] as CycleSnapshot;
     // Registry order (zai, deepseek) with the qwen quota-step synthesis last.
     expect(Object.keys(stored.results)).toEqual(['zai', 'deepseek', 'qwen']);
-    // The live-capture figures are decimal STRINGS on the wire and NUMBERS in
-    // the wallet: total = topped_up + granted = 2, consumed = total − balance = 0.
+    // The raw balance parses to a number; with no prior baseline the wallet
+    // peak starts AT the current balance (option B) → consumed 0, a flat 0%.
     expect(stored.results.deepseek).toEqual({
       status: 'ok',
       usage: expect.objectContaining({
@@ -1348,6 +1349,55 @@ describe('background — Cycle Snapshot (popup-ui spec §Current Cycle Data on O
         wallet: { currency: 'USD', total: 2, consumed: 0, percentage: 0 },
       }),
     });
+  });
+
+  it('seeds the deepseek peak from the previous snapshot so the wallet percentage moves on tick one (option B)', async () => {
+    const h = makeApi();
+    await saveKeys(h.local, ['deepseek']);
+    // A prior cycle already recorded a $2 remaining balance — the lastKnown
+    // value (the only figure that always meant "balance on hand"). No baseline
+    // is persisted yet, so the step must bootstrap the peak from here.
+    const priorBalance = {
+      status: 'ok',
+      usage: { providerId: 'deepseek', kind: 'balance', value: 2, currency: 'USD', fetchedAt: TICK_NOW },
+    } as ProviderSnapshotEntry;
+    await h.local.set({
+      [SNAPSHOT_STORAGE_KEY]: { results: { deepseek: priorBalance }, lastKnown: { deepseek: priorBalance } },
+    });
+    // The live balance has since dropped to $1.94.
+    const engine = engineForProviders(h.api, ['deepseek'], {
+      clock: new FixedClock(),
+      transport: new FixtureTransport({
+        'https://api.deepseek.com/user/balance': {
+          status: 200,
+          body: {
+            is_available: true,
+            balance_infos: [{ currency: 'USD', total_balance: '1.94', granted_balance: '0.00', topped_up_balance: '1.94' }],
+          },
+        },
+      }),
+    });
+
+    await refreshTick(h.api, engine, new FixedClock());
+
+    const stored = h.local.snapshot()[SNAPSHOT_STORAGE_KEY] as CycleSnapshot;
+    expect(stored.results.deepseek).toEqual({
+      status: 'ok',
+      usage: expect.objectContaining({
+        providerId: 'deepseek',
+        value: 1.94,
+        currency: 'USD',
+        // peak = max(seed 2, 1.94) = 2 → consumed 0.06 → ~3% (the bar finally moves).
+        wallet: {
+          currency: 'USD',
+          total: 2,
+          consumed: expect.closeTo(0.06, 10),
+          percentage: expect.closeTo(3, 10),
+        },
+      }),
+    });
+    // The seeded peak is now persisted for every subsequent tick.
+    expect(h.local.snapshot()[DEEPSEEK_BASELINE_STORAGE_KEY]).toEqual({ currency: 'USD', peak: 2 });
   });
 
   it('unkeyed providers have no snapshot entry and no credential material reaches the snapshot (retained zai+kimi graph)', async () => {
