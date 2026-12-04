@@ -20,11 +20,13 @@ import type { ZaiPlatform } from "@shared/core/zai-platforms";
 import { AllowlistNetworkClient } from "@shared/network/client";
 import type { Transport } from "@shared/network/transport";
 import { createDefaultRegistry } from "@shared/providers";
+import { DeepSeekWalletStep } from "@shared/refresh/deepseek-baseline";
 import { classifyRefreshError } from "@shared/refresh/error-taxonomy";
 import { RefreshEngine } from "@shared/refresh/engine";
 import { QwenPlanStep } from "@shared/refresh/qwen-plan";
 import { QwenQuotaStep } from "@shared/refresh/qwen-quota";
 import { readBadgeProvider } from "@shared/storage/badge-provider-store";
+import { DeepSeekBaselineStore } from "@shared/storage/deepseek-baseline-store";
 import { KeyStore, type StorageArea } from "@shared/storage/key-store";
 import { QwenPlanStore } from "@shared/storage/qwen-plan-store";
 import { readQwenSite } from "@shared/storage/qwen-site-store";
@@ -123,6 +125,14 @@ export async function runDesktopRefreshTick(deps: DesktopTickDeps): Promise<Desk
   const quotaStep = deps.quotaStep ?? new QwenQuotaStep({ client: client(), keys: new KeyStore(deps.secrets) });
 
   const results: Partial<Record<ProviderId, ProviderSnapshotEntry>> = {};
+  // DeepSeek wallet baseline (option B): the pure provider emits a raw balance
+  // only; this step derives the wallet percentage against a locally persisted
+  // PEAK (seeded once from the previous snapshot when no baseline exists) and
+  // persists that peak. Composed OUTSIDE the engine, the exact plan/quota step
+  // pattern; the snapshot store is shared with the cycle write so the seed reads
+  // the PREVIOUS cycle before this tick overwrites it.
+  const snapshots = new SnapshotStore(prefs);
+  const walletStep = new DeepSeekWalletStep({ baseline: new DeepSeekBaselineStore(prefs), snapshots });
   await engine.refreshAll(query, {
     onUsage: (usage) => {
       results[usage.providerId] = { status: "ok", usage };
@@ -136,13 +146,22 @@ export async function runDesktopRefreshTick(deps: DesktopTickDeps): Promise<Desk
     },
   });
 
+  // DeepSeek wallet enrichment (option B): the registry leg already recorded a
+  // raw balance entry for deepseek; fold it into a baseline-derived wallet here
+  // so the strip segment / tray badge / persisted snapshot all carry the real
+  // percentage. Runs BEFORE the qwenDisabled return so the quarantined cycle is
+  // enriched too. A deepseek error entry is left untouched (the class wins).
+  const deepseek = results.deepseek;
+  if (deepseek !== undefined && deepseek.status === "ok") {
+    results.deepseek = { status: "ok", usage: await walletStep.apply(deepseek.usage) };
+  }
+
   // Quarantine (post-incident rule): with qwenDisabled, NEITHER qwen step
   // dispatches anything — the zai/deepseek registry legs already ran; the
   // cycle is persisted and returned so the strip stays honest.
   if (deps.qwenDisabled === true) {
-    const store = new SnapshotStore(prefs);
-    await store.write({ results });
-    const snapshot = await store.read();
+    await snapshots.write({ results });
+    const snapshot = await snapshots.read();
     return {
       snapshot: snapshot ?? { results },
       badgeProvider: badgeProvider,
@@ -185,9 +204,8 @@ export async function runDesktopRefreshTick(deps: DesktopTickDeps): Promise<Desk
     }
   }
 
-  const store = new SnapshotStore(prefs);
-  await store.write({ results });
-  const snapshot = await store.read();
+  await snapshots.write({ results });
+  const snapshot = await snapshots.read();
   return {
     snapshot: snapshot ?? { results },
     badgeProvider,

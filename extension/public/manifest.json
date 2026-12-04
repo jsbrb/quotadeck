@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "quotadeck",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "minimum_chrome_version": "110",
   "description": "Track your GLM, Qwen and DeepSeek usage live — plan quotas and wallet burn in one toolbar badge.",
   "icons": {

@@ -207,16 +207,24 @@ Verification levels:
 - Live capture (maintainer, fresh international account, 2026-10-25):
   `{ "is_available": true, "balance_infos": [{ "currency": "USD", "total_balance": "2.00", "granted_balance": "0.00", "topped_up_balance": "2.00" }] }`.
 - ALL monetary figures are decimal STRINGS on the wire — parsing is
-  string→number.
-- DeepSeek exposes NO usage-history endpoint: the balance is the only account
-  surface, so consumption is DERIVED mathematically — wallet
-  `total = topped_up + granted`, `consumed = total − total_balance`,
-  `pct = consumed / total × 100` passing through UNCAPPED and OMITTED at a
-  zero total (honest absence: no hero, no bar, no wallet line). Only the
-  FIRST `balance_infos` entry is parsed; `is_available: false` is a STATE,
-  not an error — the figures still render.
-- Caveat: `granted_balance` counts only NOT-EXPIRED grants, so an expired
-  grant silently counts as consumed.
+  string→number. Only the FIRST `balance_infos` entry is parsed;
+  `is_available: false` is a STATE, not an error — the figures still render.
+- The provider parses the RAW remaining `total_balance` + `currency` ONLY. The
+  official contract is `total_balance = granted_balance + topped_up_balance`,
+  and the granted/topped-up figures are the REMAINING amounts — so
+  `topped_up + granted − total_balance` is identically 0. A percentage derived
+  from a single response would ALWAYS read 0% with an empty bar (the original
+  bug). DeepSeek exposes no usage-history endpoint to supply a denominator.
+- The wallet percentage is built against a LOCALLY PERSISTED PEAK balance
+  (option B): `total = peak = max(ever-observed remaining, current)`,
+  `consumed = total − remaining`, `pct = consumed / total × 100` (UNCAPPED,
+  OMITTED at a zero total). Implemented in `refresh/deepseek-baseline.ts` +
+  `storage/deepseek-baseline-store.ts` (key `qd:deepseek-baseline`); the first
+  reading seeds from the previous snapshot `value` when one exists, so an
+  already-recorded higher balance (e.g. $2 before a $1.94 tick) moves the bar.
+- Caveats: the peak is device-local (the extension and the desktop app each keep
+  their own; neither syncs), a top-up raises the peak and resets consumption to
+  0%, and a brand-new install starts flat at 0% because no prior reading exists.
 - Source: official DeepSeek API documentation plus the maintainer live
   capture (2026-10-25). NOTE: no API key material ever enters this file.
 
