@@ -3,6 +3,19 @@
 All notable changes to quotadeck are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.2] - 2026-12-04
+
+### Added
+
+- DeepSeek wallet budget: a **Wallet amount (loaded / budget)** field in the
+  KEYS view lets the user declare how much they loaded, so the burn percentage
+  is exact and immediate — `(budget − balance) / budget` — instead of starting
+  flat at the current balance. Clearing the field falls back to the automatic
+  peak heuristic. This is the reliable denominator a balance-only endpoint
+  (DeepSeek reports only the remaining balance, with no usage history) cannot
+  supply on its own. Saving or clearing the budget triggers a refresh so the
+  card updates on the same tick.
+
 ## [0.5.1] - 2026-12-04
 
 ### Fixed

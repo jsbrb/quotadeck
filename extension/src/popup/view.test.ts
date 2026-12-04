@@ -106,6 +106,26 @@ function popupState(overrides: Partial<PopupState> = {}): PopupState {
   };
 }
 
+describe('renderSettings — DeepSeek wallet budget (option B follow-up)', () => {
+  it('renders the empty budget input + Save/Clear inside the deepseek settings section', () => {
+    const deepseek = sectionFor(renderSettings(popupState({ view: 'settings' })), 'deepseek');
+    expect(deepseek).toContain('id="wallet-budget-input-deepseek"');
+    expect(deepseek).toContain('Wallet amount (loaded / budget)');
+    expect(deepseek).toContain('id="wallet-budget-save-deepseek"');
+    expect(deepseek).toContain('data-wallet-budget-clear="deepseek"');
+    expect(deepseek).toContain('value=""');
+  });
+
+  it('prefills the stored budget and shows the current amount line', () => {
+    const deepseek = sectionFor(
+      renderSettings(popupState({ view: 'settings', walletBudgets: { deepseek: 12 } })),
+      'deepseek',
+    );
+    expect(deepseek).toContain('value="12.00"');
+    expect(deepseek).toContain('Wallet amount: 12.00');
+  });
+});
+
 /** A last cycle whose qwen entry carries plan status (hito-8 §Qwen Plan Line). */
 function qwenPlanSnapshot(plan: PlanInfo, overrides: Partial<NormalizedUsage> = {}): CycleSnapshot {
   return { results: { qwen: { status: 'ok', usage: usage('qwen', { value: 100.28, plan, ...overrides }) } } };

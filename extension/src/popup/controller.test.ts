@@ -226,13 +226,13 @@ describe('controller — Settings Gear Surface (popup-ui spec)', () => {
     // One form per SHIPPED provider plus the qwen plan-key group (hito-12
     // re-ship + hito-13 WU-B deepseek ship): zai, the qwen AK/SK pair, the
     // qwen plan group (inside the qwen section), and deepseek — openai
-    // and kimi ride the unshipped list.
-    expect([...document.querySelectorAll('#app form.key-form')].map((form) => form.getAttribute('data-provider'))).toEqual([
-      'zai',
-      'qwen',
-      'qwen-plan',
-      'deepseek',
-    ]);
+    // and kimi ride the unshipped list. The deepseek wallet-budget form is
+    // NOT a credential form (no data-provider), so it is excluded here.
+    expect(
+      [...document.querySelectorAll('#app form.key-form[data-provider]')].map((form) =>
+        form.getAttribute('data-provider'),
+      ),
+    ).toEqual(['zai', 'qwen', 'qwen-plan', 'deepseek']);
 
     document.querySelector<HTMLButtonElement>('[data-action="back"]')!.click();
     await vi.waitFor(() => expect(document.querySelector('#app h1')?.textContent).toBe('quotadeck'));

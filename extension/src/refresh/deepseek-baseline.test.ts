@@ -6,6 +6,7 @@ import type { NormalizedUsage } from '../core/usage';
 import { FakeBrowser } from '../testing/fake-browser';
 import { DeepSeekBaselineStore } from '../storage/deepseek-baseline-store';
 import { SnapshotStore } from '../storage/snapshot-store';
+import { WalletBudgetStore } from '../storage/wallet-budget-store';
 import { deriveWallet, DeepSeekWalletStep, walletPeak } from './deepseek-baseline';
 
 function deepseekUsage(partial: Partial<NormalizedUsage> & { value?: number; currency?: string }): NormalizedUsage {
@@ -65,13 +66,15 @@ describe('DeepSeekWalletStep.apply', () => {
   let browser: FakeBrowser;
   let baseline: DeepSeekBaselineStore;
   let snapshots: SnapshotStore;
+  let budget: WalletBudgetStore;
   let step: DeepSeekWalletStep;
 
   beforeEach(() => {
     browser = new FakeBrowser();
     baseline = new DeepSeekBaselineStore(browser.local);
     snapshots = new SnapshotStore(browser.local);
-    step = new DeepSeekWalletStep({ baseline, snapshots });
+    budget = new WalletBudgetStore(browser.local);
+    step = new DeepSeekWalletStep({ baseline, snapshots, budget });
   });
 
   it('first run with no baseline and no seed starts flat at 0% (peak = current)', async () => {
@@ -137,6 +140,55 @@ describe('DeepSeekWalletStep.apply', () => {
 
     expect(usage.wallet).toEqual({ currency: 'CNY', total: 8, consumed: 0, percentage: 0 });
     expect(await baseline.read()).toEqual({ currency: 'CNY', peak: 8 });
+  });
+
+  it('a user budget overrides the peak and gives the exact burn immediately', async () => {
+    await budget.write('deepseek', { amount: 12 });
+
+    const usage = await step.apply(deepseekUsage({ value: 11.8, currency: 'USD' }));
+
+    expect(usage.wallet).toEqual({
+      currency: 'USD',
+      total: 12,
+      consumed: expect.closeTo(0.2, 10),
+      percentage: expect.closeTo(1.6666666667, 6),
+    });
+  });
+
+  it('a budget beats a lower recorded peak (exact denominator wins)', async () => {
+    await baseline.write({ currency: 'USD', peak: 2 });
+    await budget.write('deepseek', { amount: 12 });
+
+    const usage = await step.apply(deepseekUsage({ value: 11, currency: 'USD' }));
+
+    // Peak would clamp to 0 here (remaining > peak); the budget gives 1/12.
+    expect(usage.wallet).toEqual({
+      currency: 'USD',
+      total: 12,
+      consumed: 1,
+      percentage: expect.closeTo(8.3333333333, 6),
+    });
+  });
+
+  it('balance at or above the budget reads 0% with an honest total', async () => {
+    await budget.write('deepseek', { amount: 12 });
+
+    const atBudget = await step.apply(deepseekUsage({ value: 12, currency: 'USD' }));
+    expect(atBudget.wallet).toEqual({ currency: 'USD', total: 12, consumed: 0, percentage: 0 });
+
+    const overBudget = await step.apply(deepseekUsage({ value: 13, currency: 'USD' }));
+    // Top-up beyond the declared budget: 0% and total tracks the real balance.
+    expect(overBudget.wallet).toEqual({ currency: 'USD', total: 13, consumed: 0, percentage: 0 });
+  });
+
+  it('clearing the budget falls back to the peak heuristic', async () => {
+    await baseline.write({ currency: 'USD', peak: 2 });
+    await budget.write('deepseek', { amount: 12 });
+    await budget.clear('deepseek');
+
+    const usage = await step.apply(deepseekUsage({ value: 1, currency: 'USD' }));
+
+    expect(usage.wallet).toEqual({ currency: 'USD', total: 2, consumed: 1, percentage: 50 });
   });
 
   it('passes a non-deepseek usage through untouched (same reference)', async () => {
