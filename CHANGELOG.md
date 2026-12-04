@@ -3,6 +3,29 @@
 All notable changes to quotadeck are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.1] - 2026-12-04
+
+### Fixed
+
+- DeepSeek wallet bar and percentage always showed 0%. The provider derived
+  `consumed = topped_up + granted − total_balance`, but the official contract is
+  `total_balance = granted + topped_up` where both figures are REMAINING
+  amounts — so the result was identically 0 and the card hero, threshold bar and
+  badge never moved. The provider now returns the raw remaining balance only; a
+  new tick-level step (`refresh/deepseek-baseline.ts`) derives the wallet
+  percentage against a locally persisted PEAK balance
+  (`storage/deepseek-baseline-store.ts`, key `qd:deepseek-baseline`), seeded once
+  from the previous snapshot balance so an already-recorded higher balance moves
+  the bar on its first render. Wired into both the extension worker tick and the
+  desktop refresh loop; the popup card, desktop strip segment and tray badge are
+  unchanged.
+
+### Notes
+
+- The peak is device-local and unsynced (the extension and desktop app each keep
+  their own); a top-up raises it and resets consumption to 0%; a brand-new
+  install with no prior reading starts flat at 0%.
+
 ## [0.5.0] - 2026-10-25
 
 ### Added
