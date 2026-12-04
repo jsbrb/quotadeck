@@ -30,6 +30,7 @@ import { DEEPSEEK_BASELINE_STORAGE_KEY } from './storage/deepseek-baseline-store
 import { KeyStore } from './storage/key-store';
 import { QWEN_PLAN_STATUS_STORAGE_KEY } from './storage/qwen-plan-store';
 import { writeQwenSite } from './storage/qwen-site-store';
+import { WALLET_BUDGET_STORAGE_PREFIX } from './storage/wallet-budget-store';
 import { writeZaiPlatform } from './storage/zai-platform-store';
 import {
   FakeAction,
@@ -1398,6 +1399,44 @@ describe('background — Cycle Snapshot (popup-ui spec §Current Cycle Data on O
     });
     // The seeded peak is now persisted for every subsequent tick.
     expect(h.local.snapshot()[DEEPSEEK_BASELINE_STORAGE_KEY]).toEqual({ currency: 'USD', peak: 2 });
+  });
+
+  it('uses a user wallet budget for the deepseek burn percentage (option B follow-up)', async () => {
+    const h = makeApi();
+    await saveKeys(h.local, ['deepseek']);
+    // The user declared "I loaded $12" in settings.
+    await h.local.set({ [`${WALLET_BUDGET_STORAGE_PREFIX}deepseek`]: { amount: 12 } });
+    const engine = engineForProviders(h.api, ['deepseek'], {
+      clock: new FixedClock(),
+      transport: new FixtureTransport({
+        'https://api.deepseek.com/user/balance': {
+          status: 200,
+          body: {
+            is_available: true,
+            balance_infos: [{ currency: 'USD', total_balance: '11.80', granted_balance: '0.00', topped_up_balance: '11.80' }],
+          },
+        },
+      }),
+    });
+
+    await refreshTick(h.api, engine, new FixedClock());
+
+    const stored = h.local.snapshot()[SNAPSHOT_STORAGE_KEY] as CycleSnapshot;
+    expect(stored.results.deepseek).toEqual({
+      status: 'ok',
+      usage: expect.objectContaining({
+        providerId: 'deepseek',
+        value: 11.8,
+        currency: 'USD',
+        // budget 12 − balance 11.80 = 0.20 → ~1.67% (the bar finally moves).
+        wallet: {
+          currency: 'USD',
+          total: 12,
+          consumed: expect.closeTo(0.2, 10),
+          percentage: expect.closeTo(1.6666666667, 6),
+        },
+      }),
+    });
   });
 
   it('unkeyed providers have no snapshot entry and no credential material reaches the snapshot (retained zai+kimi graph)', async () => {

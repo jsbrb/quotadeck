@@ -55,6 +55,7 @@ import { KeyStore } from './storage/key-store';
 import { QwenPlanStore } from './storage/qwen-plan-store';
 import { readQwenSite } from './storage/qwen-site-store';
 import { SnapshotStore, type ProviderSnapshotEntry } from './storage/snapshot-store';
+import { WalletBudgetStore } from './storage/wallet-budget-store';
 import { readZaiPlatform } from './storage/zai-platform-store';
 
 /** The single periodic alarm name the worker owns (usage-badge §One-Minute Alarm Schedule). */
@@ -256,6 +257,7 @@ export async function refreshTick(
     const walletStep = new DeepSeekWalletStep({
       baseline: new DeepSeekBaselineStore(browser.storage.local),
       snapshots,
+      budget: new WalletBudgetStore(browser.storage.local),
     });
     results.deepseek = { status: 'ok', usage: await walletStep.apply(deepseekEntry.usage) };
   }

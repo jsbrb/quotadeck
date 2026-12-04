@@ -116,7 +116,7 @@ export const ZAI_WRONG_PLATFORM_GUIDANCE =
  * `public/manifest.json`'s version by a view test that reads the manifest,
  * and bumped together with it at release (0.3.0 lands in the release chore).
  */
-export const POPUP_VERSION = 'v0.5.1';
+export const POPUP_VERSION = 'v0.5.2';
 
 /**
  * Static per-provider settings guidance (popup-ui spec §Settings Guidance):
@@ -160,6 +160,12 @@ export interface PopupState {
   readonly qwenSite: QwenSite;
   /** Chosen badge provider (`qd:pref:badge-provider`); the controller reads/persists it (hito-12 WU-D2). */
   readonly badgeProvider: ProviderId;
+  /**
+   * Per-provider wallet budget the user declared (`qd:wallet-budget:{id}`);
+   * present only where set. Gives balance-only wallets (DeepSeek) an exact
+   * denominator for the burn percentage. Optional so older state builders hold.
+   */
+  readonly walletBudgets?: Readonly<Partial<Record<ProviderId, number>>>;
   /** Render instant (epoch ms) feeding countdowns — supplied by the controller. */
   readonly nowMs: number;
 }
@@ -808,6 +814,36 @@ function planKeyGroup(state: PopupState): string {
   );
 }
 
+/**
+ * Wallet budget group (option B follow-up) — only rendered for DeepSeek, whose
+ * balance-only endpoint has no API denominator. The user enters the amount they
+ * loaded; the worker's wallet fold then renders `(budget − balance) / budget` as
+ * an exact, immediate burn. The current value is prefilled; Save persists it and
+ * Clear removes it (wallet falls back to the automatic peak heuristic). Purely
+ * presentational — the controller owns persistence and the refresh trigger.
+ */
+function walletBudgetGroup(state: PopupState): string {
+  const current = state.walletBudgets?.deepseek;
+  const currentLine =
+    current !== undefined
+      ? `<p class="key-state">Wallet amount: ${escapeHtml(current.toFixed(2))}</p>`
+      : '';
+  const value = current !== undefined ? escapeHtml(current.toFixed(2)) : '';
+  return (
+    currentLine +
+    '<form class="key-form wallet-budget-form" data-wallet-budget="deepseek">' +
+    '<div class="credential-field">' +
+    '<label for="wallet-budget-input-deepseek">Wallet amount (loaded / budget)</label>' +
+    `<input type="number" inputmode="decimal" min="0" step="0.01" autocomplete="off" id="wallet-budget-input-deepseek" name="wallet-budget" placeholder="e.g. 12.00" value="${value}" />` +
+    '</div>' +
+    '<div class="form-actions">' +
+    '<button type="submit" id="wallet-budget-save-deepseek">Save budget</button>' +
+    '<button type="button" class="revoke" id="wallet-budget-clear-deepseek" data-wallet-budget-clear="deepseek">Clear budget</button>' +
+    '</div>' +
+    '</form>'
+  );
+}
+
 function providerSettingsSection(provider: PopupProvider, state: PopupState): string {
   const masked = state.keyStates[provider.id];
   const guidance = state.guidance[provider.id];
@@ -831,6 +867,9 @@ function providerSettingsSection(provider: PopupProvider, state: PopupState): st
   if (provider.id === 'qwen') {
     parts.push(siteSelector(state));
     parts.push(planKeyGroup(state)); // second field group (hito-8 dual credential)
+  }
+  if (provider.id === 'deepseek') {
+    parts.push(walletBudgetGroup(state)); // wallet denominator (option B follow-up)
   }
   if (guidance !== undefined) {
     parts.push(`<p class="guidance" role="alert">${escapeHtml(guidance)}</p>`);

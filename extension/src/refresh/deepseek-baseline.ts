@@ -25,6 +25,7 @@
 import type { NormalizedUsage, WalletUsage } from '../core/usage';
 import { DeepSeekBaselineStore, type WalletBaseline } from '../storage/deepseek-baseline-store';
 import { SnapshotStore } from '../storage/snapshot-store';
+import type { WalletBudgetStore } from '../storage/wallet-budget-store';
 
 /**
  * The persisted denominator for a balance reading: a same-currency peak is
@@ -61,11 +62,34 @@ export function deriveWallet(remaining: number, currency: string, peak: number):
   };
 }
 
+/**
+ * Renders the wallet block from a USER-DECLARED budget (option B follow-up).
+ * This is the primary model when a budget is set: the denominator is the amount
+ * the user loaded, so burn is exact and immediate and survives top-ups (the user
+ * edits the budget when they reload). `consumed = budget − remaining`, clamped at
+ * 0; if the balance sits at or above the budget (no burn yet, or a top-up the
+ * user has not declared yet) it reads 0% with `total = max(budget, remaining)` so
+ * the money line never lies. Pure and deterministic.
+ */
+export function deriveWalletFromBudget(remaining: number, currency: string, budget: number): WalletUsage {
+  if (!Number.isFinite(budget) || budget <= 0) {
+    // Defensive: the store refuses bad amounts; fall back to the peak builder.
+    return deriveWallet(remaining, currency, remaining);
+  }
+  if (remaining >= budget) {
+    return { currency, total: Math.max(budget, remaining), consumed: 0, percentage: 0 };
+  }
+  const consumed = budget - remaining;
+  return { currency, total: budget, consumed, percentage: (consumed / budget) * 100 };
+}
+
 /** Storage ports the step reads/writes; both take the injected area in prod. */
 export interface DeepSeekWalletStepDeps {
   readonly baseline: DeepSeekBaselineStore;
   /** Read-only here for the first-run seed; the root owns the cycle write. */
   readonly snapshots: SnapshotStore;
+  /** User-declared wallet amount; when set it overrides the peak heuristic. */
+  readonly budget: WalletBudgetStore;
 }
 
 /**
@@ -93,7 +117,15 @@ export class DeepSeekWalletStep {
 
     const peak = walletPeak(remaining, prev, currency);
     await this.deps.baseline.write({ currency, peak });
-    return { ...usage, wallet: deriveWallet(remaining, currency, peak) };
+
+    // Budget precedence (option B follow-up): a user-declared amount is the
+    // exact denominator; the peak heuristic is the automatic fallback.
+    const budget = await this.deps.budget.read('deepseek');
+    const wallet =
+      budget !== undefined
+        ? deriveWalletFromBudget(remaining, currency, budget.amount)
+        : deriveWallet(remaining, currency, peak);
+    return { ...usage, wallet };
   }
 
   /** Most recent known DeepSeek balance, used once to bootstrap the peak. */

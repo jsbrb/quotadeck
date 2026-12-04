@@ -36,6 +36,7 @@ import { KeyStore, type CredentialSlot, type MaskedCredential } from '../storage
 import { DEFAULT_BADGE_PROVIDER, isBadgeProviderId, readBadgeProvider, writeBadgeProvider } from '../storage/badge-provider-store';
 import { readQwenSite, writeQwenSite } from '../storage/qwen-site-store';
 import { SnapshotStore, SNAPSHOT_STORAGE_KEY, type CycleSnapshot } from '../storage/snapshot-store';
+import { WalletBudgetStore } from '../storage/wallet-budget-store';
 import { readZaiPlatform, writeZaiPlatform } from '../storage/zai-platform-store';
 import { renderMain, renderSettings, type PopupProvider, type PopupState } from './view';
 
@@ -74,6 +75,7 @@ export function startPopup(deps: PopupDeps): void {
   const metadataFor = (id: ProviderId) => PROVIDER_METADATA.find((metadata) => metadata.id === id)!;
   const keys = new KeyStore(deps.browser.storage.local);
   const snapshots = new SnapshotStore(deps.browser.storage.local);
+  const walletBudgets = new WalletBudgetStore(deps.browser.storage.local);
   const now = deps.now ?? Date.now;
 
   const state: {
@@ -87,6 +89,8 @@ export function startPopup(deps: PopupDeps): void {
     qwenSite: QwenSite;
     /** Chosen badge provider; read from and persisted to `qd:pref:badge-provider` (hito-12 WU-D2). */
     badgeProvider: ProviderId;
+    /** Per-provider wallet amount (`qd:wallet-budget:{id}`); absent = no budget set. */
+    walletBudgets: Partial<Record<ProviderId, number>>;
     /** Masked qwen plan key (`qd:key:qwen-plan`); `undefined` = none stored (hito-8). */
     planKeyState: MaskedCredential | undefined;
   } = {
@@ -97,6 +101,7 @@ export function startPopup(deps: PopupDeps): void {
     zaiPlatform: 'zai',
     qwenSite: 'international',
     badgeProvider: DEFAULT_BADGE_PROVIDER,
+    walletBudgets: {},
     planKeyState: undefined,
   };
 
@@ -122,6 +127,7 @@ export function startPopup(deps: PopupDeps): void {
       zaiPlatform: state.zaiPlatform,
       qwenSite: state.qwenSite,
       badgeProvider: state.badgeProvider,
+      walletBudgets: state.walletBudgets,
       qwenPlanKey: state.planKeyState,
       nowMs: now(),
     };
@@ -195,12 +201,59 @@ export function startPopup(deps: PopupDeps): void {
   /** Guards the one-time onChanged subscription — repeated clicks add no listeners. */
   let refreshListening = false;
 
+  /**
+   * Subscribes to snapshot writes once, then fires the one-shot refresh alarm.
+   * Shared by the manual refresh control and the wallet-budget save/clear paths
+   * (a budget change must recompute the wallet on the next worker tick).
+   */
+  function triggerRefresh(): void {
+    if (!refreshListening) {
+      refreshListening = true;
+      deps.browser.storage.onChanged.listen((changes, area) => {
+        if (area !== 'local' || changes[SNAPSHOT_STORAGE_KEY] === undefined) {
+          return;
+        }
+        void refreshFromSnapshot();
+      });
+    }
+    deps.browser.alarms.create(REFRESH_NOW_ALARM, { when: now() + 1 });
+  }
+
+  /** Persists the DeepSeek wallet amount typed in the settings field, then refreshes. */
+  async function saveWalletBudget(providerId: ProviderId): Promise<void> {
+    const amount = Number(inputById(`wallet-budget-input-${providerId}`).value);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      state.guidance[providerId] = 'Wallet amount must be a positive number.';
+      render();
+      return;
+    }
+    delete state.guidance[providerId];
+    await walletBudgets.write(providerId, { amount });
+    state.walletBudgets[providerId] = amount;
+    triggerRefresh(); // the worker recomputes the wallet against the new budget
+    render();
+  }
+
+  /** Removes the budget; the wallet falls back to the automatic peak heuristic. */
+  async function clearWalletBudget(providerId: ProviderId): Promise<void> {
+    await walletBudgets.clear(providerId);
+    delete state.walletBudgets[providerId];
+    delete state.guidance[providerId];
+    triggerRefresh();
+    render();
+  }
+
   const root = app();
   root.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
     const revoke = target.closest('[data-revoke]');
     if (revoke !== null) {
       void revokeCredential(revoke.getAttribute('data-revoke') as CredentialSlot);
+      return;
+    }
+    const clearBudget = target.closest('[data-wallet-budget-clear]');
+    if (clearBudget !== null) {
+      void clearWalletBudget(clearBudget.getAttribute('data-wallet-budget-clear') as ProviderId);
       return;
     }
     const action = target.closest('[data-action]');
@@ -226,20 +279,7 @@ export function startPopup(deps: PopupDeps): void {
         return;
       }
       if (name === 'refresh') {
-        // Subscribe FIRST (idempotently), THEN fire the one-shot alarm — the
-        // tick's snapshot write can never race the subscription. The worker
-        // handles the alarm; its qd:snapshot write lands as a change event
-        // and refreshFromSnapshot re-reads + re-renders.
-        if (!refreshListening) {
-          refreshListening = true;
-          deps.browser.storage.onChanged.listen((changes, area) => {
-            if (area !== 'local' || changes[SNAPSHOT_STORAGE_KEY] === undefined) {
-              return;
-            }
-            void refreshFromSnapshot();
-          });
-        }
-        deps.browser.alarms.create(REFRESH_NOW_ALARM, { when: now() + 1 });
+        triggerRefresh();
         return; // no immediate re-render: no data has changed yet
       }
       if (name === 'open-settings') {
@@ -256,6 +296,11 @@ export function startPopup(deps: PopupDeps): void {
     if (submit !== null) {
       event.preventDefault(); // cancel native form submission
       const form = submit.closest('form');
+      const budgetProvider = form?.getAttribute('data-wallet-budget');
+      if (budgetProvider !== null && budgetProvider !== undefined) {
+        void saveWalletBudget(budgetProvider as ProviderId);
+        return;
+      }
       const id = form?.getAttribute('data-provider');
       if (id !== null) {
         void submitCredential(id as CredentialSlot);
@@ -274,6 +319,11 @@ export function startPopup(deps: PopupDeps): void {
       return;
     }
     event.preventDefault(); // one user action processes once
+    const budgetProvider = form.getAttribute('data-wallet-budget');
+    if (budgetProvider !== null) {
+      void saveWalletBudget(budgetProvider as ProviderId);
+      return;
+    }
     const id = form.getAttribute('data-provider');
     if (id !== null) {
       void submitCredential(id as CredentialSlot);
@@ -339,6 +389,12 @@ export function startPopup(deps: PopupDeps): void {
       state.keyStates[id] = await keys.readMaskedCredential(id, credentialType);
     }
     state.planKeyState = await keys.readMaskedCredential('qwen-plan', 'qwen-plan');
+    for (const { id } of providers) {
+      const budget = await walletBudgets.read(id);
+      if (budget !== undefined) {
+        state.walletBudgets[id] = budget.amount;
+      }
+    }
     render();
   })();
 }
