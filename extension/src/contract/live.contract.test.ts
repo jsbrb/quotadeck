@@ -136,37 +136,21 @@ describe.runIf(process.env.QUOTADECK_LIVE === '1')('deepseek live contract — p
       }
       const usage = parsed.usage;
 
-      // Balance-shape assertions — derived figures only, mirroring the qwen
-      // gate's drift-catching style: providerId/kind pinned, the remaining
-      // balance finite and non-negative, currency one of the two DeepSeek
-      // denominations.
+      // Balance-shape assertions (option B): the provider now returns the RAW
+      // remaining balance only — NO derived wallet. The live gate's whole point
+      // is to catch wire drift, so it pins providerId/kind, a finite
+      // non-negative remaining balance, and one of the two DeepSeek currency
+      // codes. (And critically: granted + topped_up STILL sum to total_balance
+      // on the wire, which is exactly why no percentage can come from one
+      // response — the denominator lives in refresh/deepseek-baseline.ts.)
+      const remaining = usage.value;
       expect(usage.providerId).toBe('deepseek');
       expect(usage.kind).toBe('balance');
-      expect(typeof usage.value).toBe('number');
-      expect(Number.isFinite(usage.value)).toBe(true);
-      expect(usage.value).toBeGreaterThanOrEqual(0);
+      expect(typeof remaining).toBe('number');
+      expect(Number.isFinite(remaining)).toBe(true);
+      expect(remaining).toBeGreaterThanOrEqual(0);
       expect(['CNY', 'USD']).toContain(usage.currency);
-
-      // Derived-wallet sanity: consumed is total - remaining EXACTLY as the
-      // provider derives it (float epsilon over the string→number parse),
-      // and the percentage is that consumed share — present only when the
-      // wallet total is non-zero (honest absence at zero, the renderer's rule).
-      expect(usage.wallet).toBeDefined();
-      const wallet = usage.wallet!;
-      const remaining = usage.value!;
-      expect(wallet.total).toBeGreaterThanOrEqual(0);
-      const BALANCE_EPSILON = 1e-9;
-      const PERCENTAGE_EPSILON = 1e-6;
-      expect(Math.abs(wallet.consumed - (wallet.total - remaining))).toBeLessThan(BALANCE_EPSILON);
-      if (wallet.total > 0) {
-        expect(wallet.percentage).toBeDefined();
-        expect(Number.isFinite(wallet.percentage)).toBe(true);
-        expect(
-          Math.abs(wallet.percentage! - ((wallet.total - remaining) / wallet.total) * 100),
-        ).toBeLessThan(PERCENTAGE_EPSILON);
-      } else {
-        expect(wallet.percentage).toBeUndefined();
-      }
+      expect(usage.wallet).toBeUndefined();
 
       // ONE line of output: derived figures only — no key material.
       console.log(
@@ -175,7 +159,6 @@ describe.runIf(process.env.QUOTADECK_LIVE === '1')('deepseek live contract — p
           kind: usage.kind,
           value: remaining,
           currency: usage.currency,
-          wallet,
         }),
       );
     },

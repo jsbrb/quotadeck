@@ -13,8 +13,11 @@ import type { ZaiPlatform } from './zai-platforms';
 /**
  * Stable provider identifiers. Also the registry key and the allowlist scope.
  * `deepseek` (hito-13) is PAY-AS-YOU-GO: no coding plan exists, so usage is
- * the pre-paid wallet on `GET /user/balance` — figures are derived into
- * `NormalizedUsage.wallet` (no reset countdowns, no days-remaining).
+ * the pre-paid wallet on `GET /user/balance`. The provider parses the RAW
+ * remaining balance only; the wallet share lives in `NormalizedUsage.wallet`
+ * and is derived downstream against a persisted peak (refresh/deepseek-baseline)
+ * — balance-only data cannot yield a percentage on its own. No reset countdowns,
+ * no days-remaining.
  */
 export type ProviderId = 'zai' | 'qwen' | 'openai' | 'kimi' | 'deepseek';
 

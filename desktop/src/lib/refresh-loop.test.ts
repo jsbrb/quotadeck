@@ -4,6 +4,7 @@ import type { Provider, ProviderId, UsageQuery } from "@shared/core/provider";
 import type { ProviderRegistry } from "@shared/core/registry";
 import type { AuthorizedRequest, Transport, TransportResponse } from "@shared/network/transport";
 import type { StorageArea } from "@shared/storage/key-store";
+import { DEEPSEEK_BASELINE_STORAGE_KEY } from "@shared/storage/deepseek-baseline-store";
 import type { CycleSnapshot } from "@shared/storage/snapshot-store";
 
 import { buildDesktopTickQuery, runDesktopRefreshTick } from "./refresh-loop";
@@ -156,5 +157,52 @@ describe("runDesktopRefreshTick", () => {
     expect(outcome.snapshot.results.qwen).toBeUndefined();
     const persisted = await snapshotOf(prefs);
     expect(persisted?.results.qwen).toBeUndefined();
+  });
+
+  it("enriches the deepseek wallet from a snapshot-seeded peak even under qwen quarantine", async () => {
+    // A prior cycle recorded a $2 remaining balance (lastKnown); the live
+    // balance has dropped to $1.94, and no baseline is persisted yet — the
+    // step must seed the peak from that snapshot and move the percentage.
+    const prior = {
+      status: "ok",
+      usage: { providerId: "deepseek", kind: "balance", value: 2, currency: "USD", fetchedAt: FIXED_NOW },
+    };
+    const prefs = fakeArea({ "qd:snapshot": { results: { deepseek: prior }, lastKnown: { deepseek: prior } } });
+    const secrets = fakeArea({ "qd:key:deepseek": "sk-x" });
+    const transport = fakeTransport({ "https://api.deepseek.com/user/balance": { status: 200, body: {} } });
+    const deepseekProvider: Provider = {
+      id: "deepseek",
+      displayName: "DeepSeek",
+      credentialType: "bearer",
+      firstRequest: () => ({ method: "GET", url: "https://api.deepseek.com/user/balance", headers: {} }),
+      parsePage: () => ({
+        done: true,
+        usage: { providerId: "deepseek", kind: "balance", value: 1.94, currency: "USD", fetchedAt: 0 },
+      }),
+    };
+
+    const outcome = await runDesktopRefreshTick({
+      prefs,
+      secrets,
+      transport,
+      clock: fakeClock,
+      registry: registryOf([deepseekProvider]),
+      qwenDisabled: true,
+    });
+
+    const entry = outcome.snapshot.results.deepseek;
+    expect(entry?.status).toBe("ok");
+    if (entry?.status === "ok") {
+      expect(entry.usage.value).toBe(1.94);
+      expect(entry.usage.wallet).toEqual({
+        currency: "USD",
+        total: 2,
+        consumed: expect.closeTo(0.06, 10),
+        percentage: expect.closeTo(3, 10),
+      });
+    }
+    // The seeded peak persists for every later tick.
+    const persistedBaseline = (await prefs.get(DEEPSEEK_BASELINE_STORAGE_KEY))[DEEPSEEK_BASELINE_STORAGE_KEY];
+    expect(persistedBaseline).toEqual({ currency: "USD", peak: 2 });
   });
 });
